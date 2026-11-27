@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#07050c" />
+  <title>Sorry sumu</title>
+
+  <style>
+    *, *::before, *::after {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #07050c;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #f7e9f2;
+    }
+
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      display: block;
+      background: radial-gradient(circle at 50% 48%, #191026 0%, #0c0714 54%, #07050c 100%);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+    <script>
+    (() => {
+      'use strict';
+
+      const canvas = document.getElementById('scene');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return;
+
+      const RING_PHRASE = 'Sorry sumu';
+      const HERO_TITLE = 'Sorry sumu';
+      const SUB_LINES = [
+        'Maf kore dio',
+        'Rag kore thakio nah',
+        'R kokhono kisu niye force korbo nah',
+        'I love you beyond infinity'
+      ];
+
+      let width = 390;
+      let height = 844;
+      let cx = 195;
+      let cy = 422;
+      let dpr = 1;
+
+      const NUM_RINGS = 11;
+      const RING_SPACING = 0.24;
+      const BASE_SPEED = 0.17;
+      const FADE_IN_DURATION = 1.35;
+
+      let speedBoost = 0;
+      let pointerActive = false;
+      let pointerX = 0;
+      let pointerY = 0;
+      let smoothLookX = 0;
+      let smoothLookY = 0;
+      let lastPointerTime = 0;
+
+      const ripples = [];
+      const motes = [];
+      const bokehs = [];
+      const raindrops = [];
+      const ringSprites = [];
+
+      function createPhraseSprite(text, fontPx, color, glowColor, glowBlur) {
+        const off = document.createElement('canvas');
+        const octx = off.getContext('2d');
+        const fontStr = `600 ${fontPx}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        octx.font = fontStr;
+        const measured = Math.ceil(octx.measureText(text).width);
+        const padX = Math.ceil(fontPx * 0.55 + glowBlur);
+        const padY = Math.ceil(fontPx * 0.65 + glowBlur);
+
+        off.width = Math.max(24, measured + padX * 2);
+        off.height = Math.max(24, Math.round(fontPx * 1.35) + padY * 2);
+
+        const sctx = off.getContext('2d');
+        sctx.font = fontStr;
+        sctx.textAlign = 'center';
+        sctx.textBaseline = 'middle';
+        sctx.shadowColor = glowColor;
+        sctx.shadowBlur = glowBlur;
+        sctx.fillStyle = color;
+        sctx.fillText(text, off.width * 0.5, off.height * 0.5);
+
+        return {
+          canvas: off,
+          textWidth: measured
+        };
+      }
+
+      function rebuildSprites() {
+        ringSprites.length = 0;
+        const tiers = [
+          { size: 17, color: '#6f558c', glow: 'rgba(155, 128, 196, 0.22)', blur: 4 },
+          { size: 18, color: '#b487b8', glow: 'rgba(232, 166, 206, 0.30)', blur: 6 },
+          { size: 19, color: '#f2b8d8', glow: 'rgba(242, 184, 216, 0.48)', blur: 9 }
+        ];
+        for (let t = 0; t < tiers.length; t++) {
+          const item = tiers[t];
+          ringSprites.push(createPhraseSprite(RING_PHRASE, item.size, item.color, item.glow, item.blur));
+        }
+      }
+
+      function initParticles() {
+        motes.length = 0;
+        bokehs.length = 0;
+        raindrops.length = 0;
+
+        const moteCount = Math.min(42, Math.max(20, Math.round((width * height) / 16000)));
+        for (let i = 0; i < moteCount; i++) {
+          motes.push({
+            angle: Math.random() * Math.PI * 2,
+            radiusRatio: 0.1 + Math.random() * 0.86,
+            speed: (0.03 + Math.random() * 0.06) * (Math.random() < 0.5 ? 1 : -1),
+            radialDrift: (Math.random() - 0.5) * 0.04,
+            size: 1 + Math.random() * 1.8,
+            alpha: 0.2 + Math.random() * 0.45,
+            twinklePhase: Math.random() * Math.PI * 2,
+            isRose: Math.random() < 0.6
+          });
+        }
+
+        const bokehCount = 8;
+        for (let b = 0; b < bokehCount; b++) {
+          bokehs.push({
+            xRatio: 0.14 + Math.random() * 0.72,
+            yRatio: 0.16 + Math.random() * 0.68,
+            vx: (Math.random() - 0.5) * 0.01,
+            vy: (Math.random() - 0.5) * 0.01,
+            radius: Math.max(48, Math.min(width, height) * (0.14 + Math.random() * 0.14)),
+            alpha: 0.03 + Math.random() * 0.04,
+            phase: Math.random() * Math.PI * 2
+          });
+        }
+
+        const dropCount = Math.min(68, Math.max(36, Math.round(width / 10)));
+        for (let d = 0; d < dropCount; d++) {
+          raindrops.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            len: 9 + Math.random() * 13,
+            speed: 240 + Math.random() * 170,
+            alpha: 0.07 + Math.random() * 0.11,
+            drift: -18 - Math.random() * 14
+          });
+        }
+      }
+
+      function handleResize() {
+        width = Math.max(280, window.innerWidth || document.documentElement.clientWidth || 390);
+        height = Math.max(360, window.innerHeight || document.documentElement.clientHeight || 844);
+        cx = width * 0.5;
+        cy = height * 0.5;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        if (!pointerActive) {
+          pointerX = cx;
+          pointerY = cy;
+        }
+
+        rebuildSprites();
+        initParticles();
+      }
+            function addRipple(x, y, strength) {
+        ripples.push({
+          x,
+          y,
+          radius: 14,
+          maxRadius: Math.max(width, height) * 0.65,
+          alpha: Math.min(0.6, 0.34 + strength * 0.2),
+          speed: 210 + strength * 75
+        });
+        if (ripples.length > 7) ripples.shift();
+      }
+
+      function drawRainAndAtmosphere(elapsed, dt, fadeFactor) {
+        for (let b = 0; b < bokehs.length; b++) {
+          const bk = bokehs[b];
+          const px = (bk.xRatio + Math.sin(elapsed * 0.3 + bk.phase) * 0.045) * width;
+          const py = (bk.yRatio + Math.cos(elapsed * 0.24 + bk.phase * 1.2) * 0.045) * height;
+          const pulse = 0.86 + 0.14 * Math.sin(elapsed * 0.65 + bk.phase);
+          const r = bk.radius * pulse;
+
+          const grad = ctx.createRadialGradient(px, py, 2, px, py, r);
+          grad.addColorStop(0, `rgba(218, 158, 206, ${bk.alpha * fadeFactor})`);
+          grad.addColorStop(0.6, `rgba(126, 92, 168, ${bk.alpha * 0.35 * fadeFactor})`);
+          grad.addColorStop(1, 'rgba(7, 5, 12, 0)');
+
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let d = 0; d < raindrops.length; d++) {
+          const drop = raindrops[d];
+          drop.y += drop.speed * dt;
+          drop.x += drop.drift * dt;
+
+          if (drop.y - drop.len > height) {
+            drop.y = -drop.len - Math.random() * 40;
+            drop.x = Math.random() * (width + 60);
+          }
+          if (drop.x < -30) {
+            drop.x = width + 20;
+          }
+
+          ctx.strokeStyle = `rgba(214, 198, 236, ${drop.alpha * fadeFactor})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(drop.x, drop.y);
+          ctx.lineTo(drop.x + drop.drift * 0.045, drop.y + drop.len);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        for (let i = 0; i < motes.length; i++) {
+          const m = motes[i];
+          const a = m.angle + elapsed * m.speed;
+          const radPulse = m.radiusRatio + Math.sin(elapsed * 0.45 + m.twinklePhase) * m.radialDrift;
+          const maxDim = Math.max(width, height) * 0.6;
+          const mx = cx + Math.cos(a) * radPulse * maxDim;
+          const my = cy + Math.sin(a) * radPulse * maxDim;
+
+          const twinkle = 0.5 + 0.5 * Math.sin(elapsed * 1.9 + m.twinklePhase);
+          const finalAlpha = m.alpha * twinkle * fadeFactor;
+
+          ctx.fillStyle = m.isRose
+            ? `rgba(242, 184, 216, ${finalAlpha})`
+            : `rgba(182, 158, 214, ${finalAlpha * 0.75})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawTunnelRings(elapsed, fadeFactor) {
+        if (!ringSprites.length) return;
+
+        const totalCycle = NUM_RINGS * RING_SPACING;
+        const progress = (elapsed * (BASE_SPEED + speedBoost)) % totalCycle;
+        const maxRadius = Math.hypot(width * 0.55, height * 0.55) * 1.06;
+        const minRadius = Math.min(width, height) * 0.085;
+
+        const ringEntries = [];
+        for (let i = 0; i < NUM_RINGS; i++) {
+          const z = (i * RING_SPACING + progress) % totalCycle;
+          const norm = z / totalCycle;
+          const depthScale = Math.pow(norm, 1.85);
+          const radius = minRadius + (maxRadius - minRadius) * depthScale;
+
+          const nearFade = norm > 0.84 ? Math.max(0, (1 - norm) / 0.16) : 1;
+          const farFade = norm < 0.12 ? Math.max(0, norm / 0.12) : 1;
+          const alpha = Math.min(1, nearFade * farFade * (0.24 + norm * 0.82)) * fadeFactor;
+
+          if (alpha > 0.015 && radius > 16) {
+            ringEntries.push({
+              norm,
+              depthScale,
+              radius,
+              alpha,
+              spin: elapsed * (0.20 - norm * 0.07) * (i % 2 === 0 ? 1 : -1) + i * 0.65
+            });
+          }
+        }
+
+        ringEntries.sort((a, b) => a.radius - b.radius);
+
+        const baseGap = Math.max(40, Math.min(64, Math.min(width, height) * 0.125));
+
+        for (let r = 0; r < ringEntries.length; r++) {
+          const ring = ringEntries[r];
+          const tierIdx = ring.norm > 0.62 ? 2 : ring.norm > 0.32 ? 1 : 0;
+          const spriteObj = ringSprites[tierIdx];
+
+          const fontScale = (0.35 + ring.depthScale * 0.9) * (Math.min(width, height) / 420);
+          const scaledPhraseW = Math.max(36, spriteObj.textWidth * fontScale);
+          const circumference = Math.PI * 2 * ring.radius;
+          const desiredStep = scaledPhraseW + baseGap * (0.45 + ring.depthScale * 0.85);
+          const count = Math.max(4, Math.min(14, Math.round(circumference / desiredStep)));
+          const angleStep = (Math.PI * 2) / count;
+
+          const parallaxX = smoothLookX * (7 + ring.depthScale * 16);
+          const parallaxY = smoothLookY * (7 + ring.depthScale * 16);
+          const ringCx = cx + parallaxX;
+          const ringCy = cy + parallaxY;
+
+          for (let k = 0; k < count; k++) {
+            const theta = ring.spin + k * angleStep;
+            const px = ringCx + Math.cos(theta) * ring.radius;
+            const py = ringCy + Math.sin(theta) * ring.radius;
+
+            let tangentAngle = theta + Math.PI * 0.5;
+            const normAngle = ((tangentAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+            if (normAngle > Math.PI * 0.5 && normAngle < Math.PI * 1.5) {
+              tangentAngle += Math.PI;
+            }
+
+            ctx.save();
+            ctx.globalAlpha = ring.alpha;
+            ctx.translate(px, py);
+            ctx.rotate(tangentAngle);
+            ctx.scale(fontScale, fontScale);
+            ctx.drawImage(
+              spriteObj.canvas,
+              -spriteObj.canvas.width * 0.5,
+              -spriteObj.canvas.height * 0.5
+            );
+            ctx.restore();
+          }
+        }
+      }
+
+      function drawCenterpiece(elapsed, fadeFactor) {
+        const haloRadius = Math.min(width, height) * 0.35;
+        const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, haloRadius);
+        halo.addColorStop(0, `rgba(7, 5, 12, ${0.93 * fadeFactor})`);
+        halo.addColorStop(0.56, `rgba(13, 8, 22, ${0.76 * fadeFactor})`);
+        halo.addColorStop(1, 'rgba(7, 5, 12, 0)');
+
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        const gentleBreath = 1 + 0.018 * Math.sin(elapsed * 1.85);
+        const titleSize = Math.max(21, Math.min(34, Math.round(Math.min(width, height) * 0.068)));
+
+        ctx.save();
+        ctx.globalAlpha = fadeFactor;
+        ctx.translate(cx, cy - titleSize * 0.34);
+        ctx.scale(gentleBreath, gentleBreath);
+        ctx.font = `700 ${titleSize}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(242, 184, 216, 0.58)';
+        ctx.shadowBlur = 15;
+        ctx.fillStyle = '#faf0f6';
+        ctx.fillText(HERO_TITLE, 0, 0);
+        ctx.restore();
+
+        const lineCycleDuration = 4.1;
+        const fadeWindow = 0.85;
+        const totalSubCycle = SUB_LINES.length * lineCycleDuration;
+        const subPos = (elapsed % totalSubCycle + totalSubCycle) % totalSubCycle;
+        const activeIdx = Math.floor(subPos / lineCycleDuration) % SUB_LINES.length;
+        const localT = subPos % lineCycleDuration;
+
+        let lineAlpha = 1;
+        if (localT < fadeWindow) {
+          lineAlpha = localT / fadeWindow;
+        } else if (localT > lineCycleDuration - fadeWindow) {
+          lineAlpha = Math.max(0, (lineCycleDuration - localT) / fadeWindow);
+        }
+
+        const maxAllowedWidth = Math.min(width * 0.78, haloRadius * 1.82);
+        let subSize = Math.max(12.5, Math.min(18, Math.round(Math.min(width, height) * 0.036)));
+        const activeText = SUB_LINES[activeIdx];
+
+        ctx.save();
+        ctx.font = `500 ${subSize}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        const measuredSub = ctx.measureText(activeText).width;
+        if (measuredSub > maxAllowedWidth && measuredSub > 0) {
+          subSize = Math.max(11, Math.floor(subSize * (maxAllowedWidth / measuredSub)));
+          ctx.font = `500 ${subSize}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        }
+
+        ctx.globalAlpha = Math.max(0, Math.min(1, lineAlpha * fadeFactor));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(216, 152, 198, 0.42)';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = '#e7b9d4';
+        ctx.fillText(activeText, cx, cy + titleSize * 0.62);
+        ctx.restore();
+      }
+
+      function drawRipples(dt, fadeFactor) {
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          rp.radius += rp.speed * dt;
+          const life = 1 - rp.radius / rp.maxRadius;
+          if (life <= 0) {
+            ripples.splice(i, 1);
+            continue;
+          }
+
+          ctx.save();
+          ctx.strokeStyle = `rgba(224, 174, 214, ${rp.alpha * life * fadeFactor})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      function renderFrame(elapsed, dt, fadeFactor) {
+        ctx.fillStyle = '#07050c';
+        ctx.fillRect(0, 0, width, height);
+
+        const targetLookX = width > 0 ? (pointerX - cx) / (width * 0.5) : 0;
+        const targetLookY = height > 0 ? (pointerY - cy) / (height * 0.5) : 0;
+        smoothLookX += (targetLookX - smoothLookX) * Math.min(1, dt * 4.2);
+        smoothLookY += (targetLookY - smoothLookY) * Math.min(1, dt * 4.2);
+
+        drawRainAndAtmosphere(elapsed, dt, fadeFactor);
+        drawTunnelRings(elapsed, fadeFactor);
+        drawCenterpiece(elapsed, fadeFactor);
+        drawRipples(dt, fadeFactor);
+      }
+            let audioCtx = null;
+      let masterGain = null;
+      let rainGain = null;
+      let musicStarted = false;
+      let stepIndex = 0;
+      let nextNoteTime = 0;
+      let schedulerTimer = null;
+
+      // Soft sad minor progression: Am9 -> Fmaj7 -> Dm9 -> Em7
+      const SAD_PROGRESSION = [
+        { bass: 110.00, chord: [220.00, 261.63, 329.63, 392.00, 493.88], melody: [659.25, 587.33, 523.25, 493.88] },
+        { bass: 87.31,  chord: [174.61, 220.00, 261.63, 329.63, 440.00], melody: [523.25, 493.88, 440.00, 392.00] },
+        { bass: 73.42,  chord: [146.83, 220.00, 261.63, 329.63, 493.88], melody: [493.88, 440.00, 392.00, 329.63] },
+        { bass: 82.41,  chord: [164.81, 246.94, 293.66, 392.00, 493.88], melody: [440.00, 392.00, 329.63, 293.66] }
+      ];
+
+      function startSoftRainBed() {
+        if (!audioCtx || !masterGain || rainGain) return;
+        const bufferSize = audioCtx.sampleRate * 2.5;
+        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        let lastOut = 0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          // Pink-ish filtered noise for gentle rain texture
+          data[i] = (lastOut + 0.04 * white) / 1.04;
+          lastOut = data[i];
+          data[i] *= 0.45;
+        }
+
+        const noiseSource = audioCtx.createBufferSource();
+        noiseSource.buffer = noiseBuffer;
+        noiseSource.loop = true;
+
+        const rainFilter = audioCtx.createBiquadFilter();
+        rainFilter.type = 'bandpass';
+        rainFilter.frequency.value = 1150;
+        rainFilter.Q.value = 0.45;
+
+        rainGain = audioCtx.createGain();
+        rainGain.gain.value = 0.045;
+
+        noiseSource.connect(rainFilter);
+        rainFilter.connect(rainGain);
+        rainGain.connect(masterGain);
+        noiseSource.start();
+      }
+
+      function setupAudioGraph() {
+        if (audioCtx) return true;
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return false;
+
+        audioCtx = new AudioCtor();
+
+        const warmFilter = audioCtx.createBiquadFilter();
+        warmFilter.type = 'lowpass';
+        warmFilter.frequency.value = 1180;
+        warmFilter.Q.value = 0.65;
+
+        const compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -18;
+        compressor.knee.value = 20;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.03;
+        compressor.release.value = 0.3;
+
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.0001;
+
+        warmFilter.connect(compressor);
+        compressor.connect(masterGain);
+        masterGain.connect(audioCtx.destination);
+
+        audioCtx._warmFilter = warmFilter;
+        startSoftRainBed();
+        return true;
+      }
+
+      function playSadTone(freq, startTime, duration, peakGain, type, filterTarget) {
+        if (!audioCtx || !filterTarget) return;
+        const osc = audioCtx.createOscillator();
+        const env = audioCtx.createGain();
+
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, startTime);
+
+        const attack = Math.min(0.55, duration * 0.28);
+        const releaseEnd = startTime + duration;
+
+        env.gain.setValueAtTime(0.0001, startTime);
+        env.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain), startTime + attack);
+        env.gain.exponentialRampToValueAtTime(0.0001, releaseEnd);
+
+        osc.connect(env);
+        env.connect(filterTarget);
+
+        osc.start(startTime);
+        osc.stop(releaseEnd + 0.05);
+      }
+
+      function scheduleSadBeat(time, beatIdx) {
+        const barIdx = Math.floor(beatIdx / 4) % SAD_PROGRESSION.length;
+        const beatInBar = beatIdx % 4;
+        const bar = SAD_PROGRESSION[barIdx];
+
+        if (beatInBar === 0) {
+          playSadTone(bar.bass, time, 3.8, 0.072, 'sine', audioCtx._warmFilter);
+          for (let c = 0; c < Math.min(4, bar.chord.length); c++) {
+            playSadTone(bar.chord[c], time, 4.1, 0.022, 'triangle', audioCtx._warmFilter);
+          }
+        }
+
+        const softPianoNote = bar.chord[beatInBar % bar.chord.length];
+        playSadTone(softPianoNote, time, 1.9, 0.036, 'sine', audioCtx._warmFilter);
+
+        const sighMelodyNote = bar.melody[beatInBar % bar.melody.length];
+        playSadTone(sighMelodyNote, time + 0.35, 1.75, 0.021, 'sine', audioCtx._warmFilter);
+      }
+
+      function runMusicScheduler() {
+        if (!audioCtx || !musicStarted) return;
+        const beatDuration = 1.12; // ~53.5 BPM slow melancholic pace
+        while (nextNoteTime < audioCtx.currentTime + 0.35) {
+          scheduleSadBeat(nextNoteTime, stepIndex);
+          nextNoteTime += beatDuration;
+          stepIndex++;
+        }
+      }
+
+      async function startSadMusic() {
+        if (!setupAudioGraph()) return;
+        if (audioCtx.state === 'suspended') {
+          try {
+            await audioCtx.resume();
+          } catch (_) {
+            return;
+          }
+        }
+        if (audioCtx.state === 'running') {
+          if (!musicStarted) {
+            musicStarted = true;
+            stepIndex = 0;
+            nextNoteTime = audioCtx.currentTime + 0.08;
+            const now = audioCtx.currentTime;
+            masterGain.gain.cancelScheduledValues(now);
+            masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
+            masterGain.gain.linearRampToValueAtTime(0.9, now + 1.1);
+            runMusicScheduler();
+            if (schedulerTimer === null) {
+              schedulerTimer = window.setInterval(runMusicScheduler, 150);
+            }
+          }
+        }
+      }
+
+      startSadMusic();
+
+      const unlockAudio = (ev) => {
+        if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+          pointerX = ev.clientX;
+          pointerY = ev.clientY;
+        }
+        startSadMusic();
+      };
+
+      window.addEventListener('pointerdown', unlockAudio, { passive: true });
+      window.addEventListener('touchstart', unlockAudio, { passive: true });
+      window.addEventListener('keydown', unlockAudio, { passive: true });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        pointerActive = true;
+        pointerX = e.clientX;
+        pointerY = e.clientY;
+        lastPointerTime = performance.now();
+        speedBoost = Math.min(0.55, speedBoost + 0.25);
+        addRipple(e.clientX, e.clientY, 1.0);
+      }, { passive: true });
+
+      canvas.addEventListener('pointermove', (e) => {
+        pointerX = e.clientX;
+        pointerY = e.clientY;
+        lastPointerTime = performance.now();
+        if (e.buttons > 0 || e.pointerType === 'touch') {
+          speedBoost = Math.min(0.55, speedBoost + 0.03);
+          if (Math.random() < 0.2) {
+            addRipple(e.clientX, e.clientY, 0.45);
+          }
+        }
+      }, { passive: true });
+
+      canvas.addEventListener('pointerup', () => {
+        pointerActive = false;
+      }, { passive: true });
+
+      window.addEventListener('resize', handleResize, { passive: true });
+      window.addEventListener('orientationchange', () => {
+        setTimeout(handleResize, 120);
+      }, { passive: true });
+
+      handleResize();
+
+      const startTime = performance.now();
+      let prevTime = startTime;
+
+      function tick(now) {
+        const elapsed = Math.max(0, (now - startTime) / 1000);
+        const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+        prevTime = now;
+
+        speedBoost = Math.max(0, speedBoost - dt * 0.25);
+
+        if (now - lastPointerTime > 2600) {
+          pointerX += (cx - pointerX) * Math.min(1, dt * 1.4);
+          pointerY += (cy - pointerY) * Math.min(1, dt * 1.4);
+        }
+
+        const fadeFactor = Math.min(1, elapsed / FADE_IN_DURATION);
+        renderFrame(elapsed, dt, fadeFactor);
+
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
